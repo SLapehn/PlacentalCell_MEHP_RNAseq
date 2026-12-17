@@ -1,0 +1,243 @@
+---
+title: "MEHP_UpdatedPathwayAnalysis_SupplementalFiles"
+author: "Samantha Lapehn"
+date: "2026-11-02"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Fry Pathway Analysis Comparison
+### MEHP- HTR-8/SVneo and Primary Trophoblasts
+
+Here I will use the results of the corrected Fry pathway analysis for MEHP-treated HTR-8/SVneo and Primary Trophoblast cells to produce supplemental Files.
+
+### Load Packages
+```{r load packages}
+library(tidyverse)
+library(openxlsx)
+```
+
+### Load Data
+Loading full results
+```{r load data}
+#HTR-8/SVneo
+HTR8_MEHP_1 <- read.csv("/Volumes/paquette_a/slapehn/Phthalate_RNAseq_CombinedAnalysis/MEHP_HTR8_CPM/PathwayUpdates2026/HTR8_MEHP1uM_AllPathwayResults_110126.csv")
+HTR8_MEHP_90 <- read.csv("/Volumes/paquette_a/slapehn/Phthalate_RNAseq_CombinedAnalysis/MEHP_HTR8_CPM/PathwayUpdates2026/HTR8_MEHP90uM_AllPathwayResults_110126.csv")
+HTR8_MEHP_180 <- read.csv( "/Volumes/paquette_a/slapehn/Phthalate_RNAseq_CombinedAnalysis/MEHP_HTR8_CPM/PathwayUpdates2026/HTR8_MEHP180uM_AllPathwayResults_110126.csv")
+
+#Primary Trophoblasts
+PT_MEHP_1 <- read.csv("/Volumes/paquette_a/slapehn/PrimaryTrophoblast_Phthalate_RNAseq/PrimaryTrophoblast_MEHP_RNAseq_Final/UpdatedPathwayAnalysis/PrimaryTrophoblast_MEHP1uM_AllPathwayResults_110226.csv")
+PT_MEHP_90 <- read.csv("/Volumes/paquette_a/slapehn/PrimaryTrophoblast_Phthalate_RNAseq/PrimaryTrophoblast_MEHP_RNAseq_Final/UpdatedPathwayAnalysis/PrimaryTrophoblast_MEHP90uM_AllPathwayResults_110226.csv")
+PT_MEHP_180 <- read.csv("/Volumes/paquette_a/slapehn/PrimaryTrophoblast_Phthalate_RNAseq/PrimaryTrophoblast_MEHP_RNAseq_Final/UpdatedPathwayAnalysis/PrimaryTrophoblast_MEHP180uM_AllPathwayResults_110226.csv")
+```
+
+### Pull KEGG Pathway Category Information
+Will add this to the supplemental tables
+```{r pull KEGG info}
+library(jsonlite)
+library(dplyr)
+library(tidyr)
+library(purrr)
+
+# 1. Fetch JSON hierarchy from KEGG REST API
+url <- "https://rest.kegg.jp/get/br:br08901/json"
+kegg_json <- fromJSON(url, simplifyVector = FALSE)
+
+# 2. Flatten the nested hierarchy (Category -> SubCategory -> Pathway)
+kegg_flat <- map_df(kegg_json$children, function(cat) {
+  cat_name <- cat$name
+  
+  map_df(cat$children, function(subcat) {
+    subcat_name <- subcat$name
+    
+    map_df(subcat$children, function(path) {
+      # Pathway entry strings look like: "03020  RNA polymerase"
+      parts <- strsplit(path$name, "  ")[[1]]
+      tibble(
+        Category = cat_name,
+        SubCategory = subcat_name,
+        Pathway_ID = paste0("map", trimws(parts[1])),
+        Pathway_Name = trimws(parts[2])
+      )
+    })
+  })
+})
+#Filter to just the pathway and main category
+kegg_categories <- kegg_flat %>%
+  dplyr::select(Pathway_Name, Category)
+
+#Remove - from the category names to match my pathways names
+kegg_categories_ready <- kegg_categories
+#Only remove - with spaces on each side. This prevents mid word dashes from removal.
+kegg_categories_ready$Pathway_Name <- gsub("\\s+-\\s+", " ", kegg_categories_ready$Pathway_Name)
+
+```
+
+### Clean up results before exporting
+-Remove unneeded columns (we aren't using the mixed p-value/FDR) /
+-Add Significance indicator column /
+-Add Cell Type column /
+-Add KEGG Pathway Categories /
+```{r clean up}
+#HTR-8/SVneo: MEHP 1µM
+HTR8_MEHP_1$CellType <- c("HTR-8/SVneo")
+HTR8_MEHP_1 <- rename(HTR8_MEHP_1, "KEGG Pathway" = "X")
+HTR8_MEHP_1 <- HTR8_MEHP_1 %>%
+  dplyr::select(-PValue.Mixed, -FDR.Mixed) %>%
+  dplyr::mutate("Significant?" = case_when(
+    FDR<0.05 ~ "yes", 
+    FDR>=0.05 ~ "no"
+  ))
+HTR8_MEHP_1$`KEGG Pathway` <- gsub("_", " ", HTR8_MEHP_1$`KEGG Pathway`)
+HTR8_MEHP_1 <- left_join(HTR8_MEHP_1, kegg_categories_ready, by=c("KEGG Pathway"="Pathway_Name"))
+
+#HTR-8/SVneo: MEHP 90µM
+HTR8_MEHP_90$CellType <- c("HTR-8/SVneo")
+HTR8_MEHP_90 <- rename(HTR8_MEHP_90, "KEGG Pathway" = "X")
+HTR8_MEHP_90 <- HTR8_MEHP_90 %>%
+  dplyr::select(-PValue.Mixed, -FDR.Mixed) %>%
+  dplyr::mutate("Significant?" = case_when(
+    FDR<0.05 ~ "yes", 
+    FDR>=0.05 ~ "no"
+  ))
+HTR8_MEHP_90$`KEGG Pathway` <- gsub("_", " ", HTR8_MEHP_90$`KEGG Pathway`)
+HTR8_MEHP_90 <- left_join(HTR8_MEHP_90, kegg_categories_ready, by=c("KEGG Pathway"="Pathway_Name"))
+
+#HTR-8/SVneo: MEHP 180µM
+HTR8_MEHP_180$CellType <- c("HTR-8/SVneo")
+HTR8_MEHP_180 <- rename(HTR8_MEHP_180, "KEGG Pathway" = "X")
+HTR8_MEHP_180 <- HTR8_MEHP_180 %>%
+  dplyr::select(-PValue.Mixed, -FDR.Mixed) %>%
+  dplyr::mutate("Significant?" = case_when(
+    FDR<0.05 ~ "yes", 
+    FDR>=0.05 ~ "no"
+  ))
+HTR8_MEHP_180$`KEGG Pathway` <- gsub("_", " ", HTR8_MEHP_180$`KEGG Pathway`)
+HTR8_MEHP_180 <- left_join(HTR8_MEHP_180, kegg_categories_ready, by=c("KEGG Pathway"="Pathway_Name"))
+
+#Primary Trophoblast: MEHP 1µM
+PT_MEHP_1$CellType <- c("Primary Trophoblasts")
+PT_MEHP_1 <- rename(PT_MEHP_1, "KEGG Pathway" = "X")
+PT_MEHP_1 <- PT_MEHP_1 %>%
+  dplyr::select(-PValue.Mixed, -FDR.Mixed) %>%
+  dplyr::mutate("Significant?" = case_when(
+    FDR<0.05 ~ "yes", 
+    FDR>=0.05 ~ "no"
+  ))
+PT_MEHP_1$`KEGG Pathway` <- gsub("_", " ", PT_MEHP_1$`KEGG Pathway`)
+PT_MEHP_1 <- left_join(PT_MEHP_1, kegg_categories_ready, by=c("KEGG Pathway"="Pathway_Name"))
+
+#HTR-8/SVneo: MEHP 90µM
+PT_MEHP_90$CellType <- c("Primary Trophoblasts")
+PT_MEHP_90 <- rename(PT_MEHP_90, "KEGG Pathway" = "X")
+PT_MEHP_90 <- PT_MEHP_90 %>%
+  dplyr::select(-PValue.Mixed, -FDR.Mixed) %>%
+  dplyr::mutate("Significant?" = case_when(
+    FDR<0.05 ~ "yes", 
+    FDR>=0.05 ~ "no"
+  ))
+PT_MEHP_90$`KEGG Pathway` <- gsub("_", " ", PT_MEHP_90$`KEGG Pathway`)
+PT_MEHP_90 <- left_join(PT_MEHP_90, kegg_categories_ready, by=c("KEGG Pathway"="Pathway_Name"))
+
+#HTR-8/SVneo: MEHP 180µM
+PT_MEHP_180$CellType <- c("Primary Trophoblasts")
+PT_MEHP_180 <- rename(PT_MEHP_180, "KEGG Pathway" = "X")
+PT_MEHP_180 <- PT_MEHP_180 %>%
+  dplyr::select(-PValue.Mixed, -FDR.Mixed) %>%
+  dplyr::mutate("Significant?" = case_when(
+    FDR<0.05 ~ "yes", 
+    FDR>=0.05 ~ "no"
+  ))
+PT_MEHP_180$`KEGG Pathway` <- gsub("_", " ", PT_MEHP_180$`KEGG Pathway`)
+PT_MEHP_180 <- left_join(PT_MEHP_180, kegg_categories_ready, by=c("KEGG Pathway"="Pathway_Name"))
+
+```
+
+### Prepare Supplemental Table (Online Resource 4) with Excel Export
+Each set of results will be a separate tab.
+```{r prepare excel doc}
+# Put data frames into a named list (Names = Tab Titles)
+ExportList <- list("HTR-8_SVneo MEHP 1µM" = HTR8_MEHP_1, "HTR-8_SVneoMEHP 90µM" = HTR8_MEHP_90, "HTR-8_SVneo MEHP 180µM" = HTR8_MEHP_180, "Primary Trophoblast MEHP 1µM" = PT_MEHP_1, "Primary Trophoblast MEHP 90µM" = PT_MEHP_90, "Primary Trophoblast MEHP 180µM" = PT_MEHP_180)
+
+# Export to a single Excel file with multiple tabs
+#write.xlsx(ExportList, file = "/Volumes/paquette_a/slapehn/PrimaryTrophoblast_Phthalate_RNAseq/PrimaryTrophoblast_MEHP_RNAseq_Final/UpdatedPathwayAnalysis/AllPathwayResultsSupplementalTable_110226.xlsx")
+```
+
+### Load CANDLE MEHP Pathway Results for Comparison
+```{r CANDLE}
+CANDLE_T2_MEHP <- read.csv("/Volumes/paquette_a/slapehn/PrimaryTrophoblast_Phthalate_RNAseq/PrimaryTrophoblast_MEHP_RNAseq_Final/UpdatedPathwayAnalysis/CANDLE Fry Results/CANDLE_T2_MEHP_FryResults_Paquette.csv")
+
+CANDLE_T3_MEHP <- read.csv("/Volumes/paquette_a/slapehn/PrimaryTrophoblast_Phthalate_RNAseq/PrimaryTrophoblast_MEHP_RNAseq_Final/UpdatedPathwayAnalysis/CANDLE Fry Results/CANDLE_T3_MEHP_FryResults_Paquette.csv")
+
+#Filter for unadjustd p<0.05 (No FDR Sig pathways) - this is how we originally did the comparison
+CANDLE_T2_MEHP_p0.05 <- CANDLE_T2_MEHP %>%
+  dplyr::filter(PValue<0.05) %>%
+  dplyr::select(Pathway, Direction, PValue)
+
+CANDLE_T3_MEHP_p0.05 <- CANDLE_T3_MEHP %>%
+  dplyr::filter(PValue<0.05) %>%
+  dplyr::select(Pathway, Direction, PValue)
+
+#Combine CANDLE Pathways
+CANDLE_T2_T3_MEHP_p0.05 <- full_join(CANDLE_T2_MEHP_p0.05, CANDLE_T3_MEHP_p0.05, by=c("Pathway"), suffix=c("_T2", "_T3"))
+CANDLE_T2_T3_MEHP_p0.05$Pathway <- gsub("_", " ", CANDLE_T2_T3_MEHP_p0.05$Pathway)
+```
+
+### Filter Other Pathways for CANDLE Sig Pathways
+```{r CANDLE Overlap}
+HTR8_MEHP_1_CANDLE <- HTR8_MEHP_1 %>%
+  dplyr::filter(FDR < 0.05) %>%
+  dplyr::filter(`KEGG Pathway` %in% CANDLE_T2_T3_MEHP_p0.05$Pathway) %>%
+  dplyr::select(`KEGG Pathway`, Direction, FDR)
+nrow(HTR8_MEHP_1_CANDLE)
+HTR8_MEHP_90_CANDLE <- HTR8_MEHP_90 %>%
+  dplyr::filter(FDR < 0.05) %>%
+  dplyr::filter(`KEGG Pathway` %in% CANDLE_T2_T3_MEHP_p0.05$Pathway)  %>%
+  dplyr::select(`KEGG Pathway`, Direction, FDR)
+nrow(HTR8_MEHP_90_CANDLE)
+HTR8_MEHP_180_CANDLE <- HTR8_MEHP_180 %>%
+  dplyr::filter(FDR < 0.05) %>%
+  dplyr::filter(`KEGG Pathway` %in% CANDLE_T2_T3_MEHP_p0.05$Pathway) %>%
+  dplyr::select(`KEGG Pathway`, Direction, FDR)
+nrow(HTR8_MEHP_180_CANDLE)
+PT_MEHP_1_CANDLE <- PT_MEHP_1 %>%
+  dplyr::filter(FDR < 0.05) %>%
+  dplyr::filter(`KEGG Pathway` %in% CANDLE_T2_T3_MEHP_p0.05$Pathway) %>%
+  dplyr::select(`KEGG Pathway`, Direction, FDR)
+nrow(PT_MEHP_1_CANDLE)
+PT_MEHP_90_CANDLE <- PT_MEHP_90 %>%
+  dplyr::filter(FDR < 0.05) %>%
+  dplyr::filter(`KEGG Pathway` %in% CANDLE_T2_T3_MEHP_p0.05$Pathway) %>%
+  dplyr::select(`KEGG Pathway`, Direction, FDR)
+nrow(PT_MEHP_90_CANDLE)
+PT_MEHP_180_CANDLE <- PT_MEHP_180 %>%
+  dplyr::filter(FDR < 0.05) %>%
+  dplyr::filter(`KEGG Pathway` %in% CANDLE_T2_T3_MEHP_p0.05$Pathway) %>%
+  dplyr::select(`KEGG Pathway`, Direction, FDR)
+nrow(PT_MEHP_180_CANDLE)
+
+```
+### Add Cell Line Pathways to CANDLE Supp Table
+```{r CANDLE supp table}
+CANDLE_SuppTable <- left_join(CANDLE_T2_T3_MEHP_p0.05, HTR8_MEHP_1_CANDLE, by=c("Pathway" = "KEGG Pathway"))
+CANDLE_SuppTable <- left_join(CANDLE_SuppTable, HTR8_MEHP_90_CANDLE, by=c("Pathway" = "KEGG Pathway"), suffix=c("_HTR8_1", "_HTR8_90"))
+CANDLE_SuppTable <- left_join(CANDLE_SuppTable, HTR8_MEHP_180_CANDLE, by=c("Pathway" = "KEGG Pathway"))
+CANDLE_SuppTable <- left_join(CANDLE_SuppTable, PT_MEHP_90_CANDLE, by=c("Pathway" = "KEGG Pathway"), suffix=c("_HTR8_180", "PT_90"))
+CANDLE_SuppTable <- left_join(CANDLE_SuppTable, PT_MEHP_180_CANDLE, by=c("Pathway" = "KEGG Pathway"))
+#Add suffixes to last added columns
+CANDLE_SuppTable <- rename(CANDLE_SuppTable, "Direction_PT_180" = "Direction")
+CANDLE_SuppTable <- rename(CANDLE_SuppTable, "FDR_PT_180" = "FDR")
+
+#Add KEGG Categories
+CANDLE_SuppTable <- left_join(CANDLE_SuppTable, kegg_categories_ready, by=c("Pathway"="Pathway_Name"))
+
+#Export 
+#write.xlsx(CANDLE_SuppTable, file = "/Volumes/paquette_a/slapehn/PrimaryTrophoblast_Phthalate_RNAseq/PrimaryTrophoblast_MEHP_RNAseq_Final/UpdatedPathwayAnalysis/CANDLEPathwaysOverlap_MEHP_SuppTable_110226.xlsx")
+```
+
+
+
+

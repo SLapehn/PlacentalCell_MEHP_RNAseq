@@ -1,0 +1,150 @@
+---
+title: "Primary_Trophoblast_MEHP_UpdatedFryPathwayAnalysis"
+author: "Samantha Lapehn"
+date: "11/02/2026"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Primary Trophoblasts and MEHP - Fry Pathway Analysis Correction
+
+I became aware of a coding error affecting the results of the Fry pathway analysis. Here I am rerunning the pathway analysis to correct this error. There are 23 samples total including 3 full male datasets of (1uM MEHP, 90uM MEHP, 180uM MEHP and DMSO) and 2 full and one partial (missing 1uM) female datasets.The full analysis will include N=8 for DMSO, 90uM, and 180uM and N=7 for 1uM.  
+
+## Load Packages
+```{r packages}
+library(edgeR)
+library(tidyverse)
+library(car)
+library(biomaRt)
+library(tximport)
+library(AnnotationHub)
+library(ChIPpeakAnno)
+library(org.Hs.eg.db)
+library(pathview)
+library(RColorBrewer)
+library(ggvenn)
+library(scales)
+```
+
+## Load Sample Information
+Load a .csv file including information on Sample IDs, treatment groups, and other relevant variables of interest
+```{r load data}
+SampleInfo<-read.csv("/Volumes/paquette_a/slapehn/PrimaryTrophoblast_Phthalate_RNAseq/PrimaryTrophoblast_MEHP_RNAseq_Final/SampleInfo_Final.csv")
+rownames(SampleInfo)<-SampleInfo$Novogene_ID
+
+load(file="/Volumes/paquette_a/slapehn/PrimaryTrophoblast_Phthalate_RNAseq/PrimaryTrophoblast_MEHP_RNAseq_Final/NormalizedData_PrimaryTrophoblast_MEHP_Final.Rdata")
+```
+
+## Check order
+```{r Check}
+intersect(colnames(y_Final$counts),SampleInfo$Novogene_ID)
+SampleInfo$Novogene_ID==colnames(y_Final$counts)
+
+SampleInfo<-SampleInfo[colnames(y_Final$counts),]
+
+SampleInfo$Novogene_ID==colnames(y_Final$counts)
+```
+
+## Prepare Design Matrix
+
+```{r Design Matrix}
+
+# Make a design matrix with variables of interest. Using a no-intercept design matrix here to allow for different comparison groups based on treatment batch. Otherwise can remove the  + 0 from model matrix equation
+
+sex<- factor(SampleInfo$Sex, levels=c("Male", "Female"))
+dose<- factor(SampleInfo$Dose, levels=c("DMSO", "1uM", "90uM", "180uM"))
+Placenta_ID <- factor(SampleInfo$Placenta_ID)
+RIN<- SampleInfo$RIN
+design <- model.matrix(~dose+ RIN + Placenta_ID + 0)
+design
+
+#Step 3: Setup contrasts
+contrast1uM <- makeContrasts(dose1uM-doseDMSO, levels=design)
+contrast90uM<- makeContrasts(dose90uM-doseDMSO, levels=design)
+contrast180uM <- makeContrasts(dose180uM-doseDMSO, levels=design)
+
+```
+
+
+## Pathway Analysis using Fry 
+Performing rotational gene set testing with Fry for MEHP 1uM, 90uM, and 180uM. Removing KEGG disease pathways prior to pathway analysis to reduce the number of comparisons and increase relevance of results.
+```{r Fry Pathway Analysis}
+#Prepare Kegg Database
+keggs <- getGeneKEGGLinks()
+keggnum <- as.numeric(gsub("hsa", "", keggs[,2]))
+kegg_dontwant <- c(4932, 4931, 4933, 4934, 4936, 4940, 4950, 4930,4949,4959,1501:1503, 1521:1524)
+rmind <- keggnum %in% kegg_dontwant | keggnum > 5000
+keggs <- keggs[!rmind,]
+keggs$SYMBOL <- mapIds(org.Hs.eg.db, keggs[,1], "SYMBOL", "ENTREZID")
+kegglst <- split(keggs$SYMBOL, keggs$PathwayID)
+keggmapper <- read.table("http://rest.kegg.jp/list/pathway/hsa/", sep = "\t", quote = "\"", fill = TRUE, comment.char = "")
+keggmapper[,2] <- sapply(strsplit(keggmapper[,2], " - "), function(x) gsub(" ", "_", paste(x[-length(x)], collapse = " ")))
+keggmapper <- setNames(keggmapper[,2], keggmapper[,1])
+names(kegglst) <- keggmapper[names(kegglst)]
+
+#Run Fry
+#Note: There was previously an error in the following code line now called kegglst_ready where instead of indexing the kegg database to the genes locations in y_Final$genes$hgnc_symbol, it was indexing to the AllResults objects from the DEG analysis which was not in the correct order. This caused inaccurate pathway identification due to scrambled input. Here I am ensuring that the indexing follows the same order as the y_Final object used for the analysis.
+kegglst_ready <- lapply(kegglst, function(x) which(y_Final$genes$hgnc_symbol %in% x))
+kegglst_ready <- kegglst_ready[sapply(kegglst_ready, length) > 0L]
+
+fry_MEHP_1 <- fry(estimateDisp(y_Final, design), kegglst_ready, design, contrast=contrast1uM)
+
+fry_MEHP_90 <- fry(estimateDisp(y_Final, design), kegglst_ready, design, constrast=contrast90uM)
+
+fry_MEHP_180 <-fry(estimateDisp(y_Final, design), kegglst_ready, design, contrast=contrast180uM)
+
+#Pull Fry Significant Fry Results
+Fry_FDR_MEHP_1 <- fry_MEHP_1 %>%
+  dplyr::filter(FDR<0.05)
+head(Fry_FDR_MEHP_1$Pathway, 10)
+#no Sig pathways
+
+Fry_FDR_MEHP_90 <- fry_MEHP_90 %>%
+  dplyr::filter(FDR<0.05)
+Fry_FDR_MEHP_90$Concentration <- ("MEHP 90µM")
+Fry_FDR_MEHP_90$Pathway <- rownames(Fry_FDR_MEHP_90)
+nrow(Fry_FDR_MEHP_90)
+head(Fry_FDR_MEHP_90$Pathway, 10)
+
+Fry_FDR_MEHP_180 <- fry_MEHP_180 %>%
+  dplyr::filter(FDR<0.05)
+Fry_FDR_MEHP_180$Concentration <- ("MEHP 180µM")
+Fry_FDR_MEHP_180$Pathway <- rownames(Fry_FDR_MEHP_180)
+nrow(Fry_FDR_MEHP_180)
+head(Fry_FDR_MEHP_180$Pathway, 10)
+
+#Find Shared Pathways Across Dose Groups
+# Look for common significant pathways and add sum(FDR)
+Fry_FDR_Combined_MEHP_90_180 <- inner_join(Fry_FDR_MEHP_90, Fry_FDR_MEHP_180, by=c("Pathway"), suffix=c("_90", "_180")) %>%
+  mutate(sum_FDR_90_180= FDR_90 + FDR_180) %>%
+  arrange(sum_FDR_90_180)
+#Printing Top 10 Shared Pathways between 90uM and 180uM MEHP - 7 Shared Pathways
+head(Fry_FDR_Combined_MEHP_90_180$Pathway, 10)
+
+#Full join of all Sig Pathways
+Fry_FDR_AllPathways_MEHP_90_180 <- full_join(Fry_FDR_MEHP_90, Fry_FDR_MEHP_180, by=c("Pathway"), suffix=c("_90", "_180")) 
+
+```
+
+### Save Pathway Results
+```{r save pathway results}
+#Save full results of each individual analysis
+
+#write.csv(fry_MEHP_1, "/Volumes/paquette_a/slapehn/PrimaryTrophoblast_Phthalate_RNAseq/PrimaryTrophoblast_MEHP_RNAseq_Final/UpdatedPathwayAnalysis/PrimaryTrophoblast_MEHP1uM_AllPathwayResults_110226.csv")
+#write.csv(fry_MEHP_90, "/Volumes/paquette_a/slapehn/PrimaryTrophoblast_Phthalate_RNAseq/PrimaryTrophoblast_MEHP_RNAseq_Final/UpdatedPathwayAnalysis/PrimaryTrophoblast_MEHP90uM_AllPathwayResults_110226.csv")
+#write.csv(fry_MEHP_180, "/Volumes/paquette_a/slapehn/PrimaryTrophoblast_Phthalate_RNAseq/PrimaryTrophoblast_MEHP_RNAseq_Final/UpdatedPathwayAnalysis/PrimaryTrophoblast_MEHP180uM_AllPathwayResults_110226.csv")
+
+#Save FDR<0.05 Results separately for each concentrations
+
+#No Sig Results for MEHP 1µM
+#write.csv(Fry_FDR_MEHP_90, "/Volumes/paquette_a/slapehn/PrimaryTrophoblast_Phthalate_RNAseq/PrimaryTrophoblast_MEHP_RNAseq_Final/UpdatedPathwayAnalysis/PrimaryTrophoblast_MEHP90uM_SigPathwayResults_110226.csv")
+#write.csv(Fry_FDR_MEHP_180, "/Volumes/paquette_a/slapehn/PrimaryTrophoblast_Phthalate_RNAseq/PrimaryTrophoblast_MEHP_RNAseq_Final/UpdatedPathwayAnalysis/PrimaryTrophoblast_MEHP180uM_SigPathwayResults_110226.csv")
+
+#Save Combined Significant Results
+
+#write.csv(Fry_FDR_Combined_MEHP_90_180, "/Volumes/paquette_a/slapehn/PrimaryTrophoblast_Phthalate_RNAseq/PrimaryTrophoblast_MEHP_RNAseq_Final/UpdatedPathwayAnalysis/AllSigPathways_PrimaryTrophoblasts_MEHP_110226.csv")
+```
+

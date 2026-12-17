@@ -1,0 +1,143 @@
+---
+title: "HTR-8/SVneo MEHP Pathway Analysis Update"
+author: "Samantha Lapehn"
+date: "11/01/2026"
+output: html_document
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# HTR-8/SVneo and MEHP - Fry Pathway Analysis Correction
+
+I became aware of a coding error affecting the results of the Fry pathway analysis. Here I am rerunning the pathway analysis to correct this error.
+
+
+## Load Packages
+```{r packages}
+library(edgeR)
+library(tidyverse)
+library(biomaRt)
+library(org.Hs.eg.db)
+```
+
+##  Load Data
+
+```{r load data}
+SampleInfo<-read.csv("/Volumes/paquette_a/slapehn/Phthalate_RNAseq_CombinedAnalysis/Data/SampleInfo_PhthalateRNAseq_MEHP.csv")
+rownames(SampleInfo)<-SampleInfo$ID
+
+load(file="/Volumes/paquette_a/slapehn/Phthalate_RNAseq_CombinedAnalysis/MEHP_HTR8_CPM/MEHP_HTR8_CPMCutoff.RData")
+```
+
+## Check order
+```{r Check}
+intersect(colnames(y_Final$counts),rownames(SampleInfo))
+rownames(SampleInfo)==colnames(y_Final$counts)
+
+SampleInfo<-SampleInfo[colnames(y_Final$counts),]
+
+rownames(SampleInfo)==colnames(y_Final$counts)
+```
+
+### Prepare Design Matrix
+```{r design matrix}
+group<-factor(SampleInfo$Treatment,levels=c("DMSO_1","DMSO_2", "MEHP_1", "MEHP_90","MEHP_180"))
+batch <- factor(SampleInfo$Batch, levels=c("1", "2"))
+design <- model.matrix(~group + 0) #using non intercept model since we have different comparison groups based on batch
+design
+```
+
+##Pathway Analysis using Fry and Visualization by Pathview
+Peforming Pathway analysis with Fry. Removing KEGG pathways associated with diseases prior to fry. 
+```{r Fry Pathway Analysis}
+#Prepare Kegg Database
+keggs <- getGeneKEGGLinks()
+keggnum <- as.numeric(gsub("hsa", "", keggs[,2]))
+kegg_dontwant <- c(4932, 4931, 4933, 4934, 4936, 4940, 4950, 4930,4949,4959,1501:1503, 1521:1524)
+rmind <- keggnum %in% kegg_dontwant | keggnum > 5000
+keggs <- keggs[!rmind,]
+keggs$SYMBOL <- mapIds(org.Hs.eg.db, keggs[,1], "SYMBOL", "ENTREZID")
+kegglst <- split(keggs$SYMBOL, keggs$PathwayID)
+keggmapper <- read.table("http://rest.kegg.jp/list/pathway/hsa/", sep = "\t", quote = "\"", fill = TRUE, comment.char = "")
+keggmapper[,2] <- sapply(strsplit(keggmapper[,2], " - "), function(x) gsub(" ", "_", paste(x[-length(x)], collapse = " ")))
+keggmapper <- setNames(keggmapper[,2], keggmapper[,1])
+names(kegglst) <- keggmapper[names(kegglst)]
+
+#Run Fry
+
+#Note: There was previously an error in the following code line now called kegglst_ready where instead of indexing the kegg database to the genes locations in y_Final$genes$hgnc_symbol, it was indexing to the AllResults objects from the DEG analysis which was not in the correct order. This caused inaccurate pathway identification due to scrambled input. Here I am ensuring that the indexing follows the same order as the y_Final object used for the analysis.
+kegglst_ready <- lapply(kegglst, function(x) which(y_Final$genes$hgnc_symbol %in% x))
+kegglst_ready <- kegglst_ready[sapply(kegglst_ready, length) > 0L]
+
+#For contrasts, MEHP 1µM uses batch 2 DMSO, MEHP 90 and 180 use Batch 1 DMSO. This is why the -1 reference is different depending on the concentration. 
+fry_MEHP_1 <- fry(estimateDisp(y_Final, design), kegglst_ready, design, contrast=c(0, -1, 1, 0, 0))
+
+fry_MEHP_90 <- fry(estimateDisp(y_Final, design), kegglst_ready, design, contrast=c(-1, 0, 0, 1, 0))
+
+fry_MEHP_180 <- fry(estimateDisp(y_Final, design), kegglst_ready, design, contrast=c(-1, 0, 0, 0, 1))
+
+#Pull Fry Significant Fry Results
+
+Fry_FDR_MEHP_1 <- fry_MEHP_1 %>%
+  dplyr::filter(FDR<0.05)
+Fry_FDR_MEHP_1$Concentration <- ("MEHP 1µM")
+Fry_FDR_MEHP_1$Pathway <- rownames(Fry_FDR_MEHP_1)
+head(Fry_FDR_MEHP_1$Pathway, 10) #5 sig pathways
+
+
+Fry_FDR_MEHP_90 <- fry_MEHP_90 %>%
+  dplyr::filter(FDR<0.05)
+Fry_FDR_MEHP_90$Concentration <- ("MEHP 90µM")
+Fry_FDR_MEHP_90$Pathway <- rownames(Fry_FDR_MEHP_90)
+#Printing top 10 of 93 Sig Pathways
+head(Fry_FDR_MEHP_90$Pathway, 10)
+
+Fry_FDR_MEHP_180 <- fry_MEHP_180 %>%
+  dplyr::filter(FDR<0.05)
+Fry_FDR_MEHP_180$Concentration <- ("MEHP 180µM")
+Fry_FDR_MEHP_180$Pathway <- rownames(Fry_FDR_MEHP_180)
+#Printing Top 10 of 178 Sig Pathways
+head(Fry_FDR_MEHP_180$Pathway, 10)
+
+
+#Find Shared Pathways Across Dose Groups
+# Look for common significant pathways and add sum(FDR)
+Fry_FDR_Combined_MEHP_90_180 <- inner_join(Fry_FDR_MEHP_90, Fry_FDR_MEHP_180, by=c("Pathway"), suffix=c("_90", "_180")) %>%
+  mutate(sum_FDR_90_180= FDR_90 + FDR_180) %>%
+  arrange(sum_FDR_90_180)
+#Printing Top 10 Shared Pathways between 90uM and 180uM MEHP
+head(Fry_FDR_Combined_MEHP_90_180$Pathway, 10)
+
+Fry_FDR_Overlap_All_MEHP<- inner_join(Fry_FDR_MEHP_1, Fry_FDR_Combined_MEHP_90_180, by=c("Pathway"), suffix=c("_1", "_")) %>%
+  mutate(sum_FDR_All= sum_FDR_90_180 + FDR) %>%
+  arrange(sum_FDR_All)
+head(Fry_FDR_Overlap_All_MEHP, 10) #4 pathways sig for all 3 MEHP concentrations
+
+#Full join of all Sig Pathways
+Fry_FDR_AllPathways_MEHP_90_180 <- full_join(Fry_FDR_MEHP_90, Fry_FDR_MEHP_180, by=c("Pathway"), suffix=c("_90", "_180")) 
+Fry_FDR_Combined_AllMEHP <- full_join(Fry_FDR_MEHP_1, Fry_FDR_AllPathways_MEHP_90_180, by=c("Pathway"))
+
+```
+
+### Save Pathway Results
+```{r save pathway results}
+#Save full results of each individual analysis
+
+#write.csv(fry_MEHP_1, "/Volumes/paquette_a/slapehn/Phthalate_RNAseq_CombinedAnalysis/MEHP_HTR8_CPM/PathwayUpdates2026/HTR8_MEHP1uM_AllPathwayResults_110126.csv")
+#write.csv(fry_MEHP_90, "/Volumes/paquette_a/slapehn/Phthalate_RNAseq_CombinedAnalysis/MEHP_HTR8_CPM/PathwayUpdates2026/HTR8_MEHP90uM_AllPathwayResults_110126.csv")
+#write.csv(fry_MEHP_180, "/Volumes/paquette_a/slapehn/Phthalate_RNAseq_CombinedAnalysis/MEHP_HTR8_CPM/PathwayUpdates2026/HTR8_MEHP180uM_AllPathwayResults_110126.csv")
+
+#Save FDR<0.05 Results separately for each concentrations
+
+#write.csv(Fry_FDR_MEHP_1, "/Volumes/paquette_a/slapehn/Phthalate_RNAseq_CombinedAnalysis/MEHP_HTR8_CPM/PathwayUpdates2026/HTR8_MEHP1uM_SigPathwayResults_110126.csv")
+#write.csv(Fry_FDR_MEHP_90, "/Volumes/paquette_a/slapehn/Phthalate_RNAseq_CombinedAnalysis/MEHP_HTR8_CPM/PathwayUpdates2026/HTR8_MEHP90uM_SigPathwayResults_110126.csv")
+#write.csv(Fry_FDR_MEHP_180, "/Volumes/paquette_a/slapehn/Phthalate_RNAseq_CombinedAnalysis/MEHP_HTR8_CPM/PathwayUpdates2026/HTR8_MEHP180uM_SigPathwayResults_110126.csv")
+
+#Save Combined Significant Results
+
+#write.csv(Fry_FDR_Combined_AllMEHP , "/Volumes/paquette_a/slapehn/Phthalate_RNAseq_CombinedAnalysis/MEHP_HTR8_CPM/PathwayUpdates2026/AllSigPathways_HTR8_MEHP_110126.csv")
+```

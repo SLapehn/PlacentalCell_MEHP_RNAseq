@@ -1,0 +1,367 @@
+---
+title: "MEHP_HTR8_PrimaryTrophoblast_PathwayComparison"
+author: "Samantha Lapehn"
+date: "2026-11-02"
+output: html_document
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Fry Pathway Analysis Comparison
+### MEHP- HTR-8/SVneo and Primary Trophoblasts
+
+Here I will use the results of the corrected Fry pathway analysis for MEHP-treated HTR-8/SVneo and Primary Trophoblast cells to evaluate overlap in significant pathways for new figures.
+
+### Load Packages
+```{r load package}
+library(tidyverse)
+library(pheatmap)
+library(UpSetR)
+library(scales)
+```
+
+### Load Data
+Loading the results from 11/01/26 and 11/02/26 Fry pathway analysis correction for treatments with signficant (FDR<0.05) Pathways. Note: there were no significant pathways for Primary Trophoblasts MEHP 1µM. 
+```{r load data}
+#HTR-8/SVneo Pathway Analysis Results
+HTR8_MEHP_1<- read.csv("/Volumes/paquette_a/slapehn/Phthalate_RNAseq_CombinedAnalysis/MEHP_HTR8_CPM/PathwayUpdates2026/HTR8_MEHP1uM_SigPathwayResults_110126.csv")
+HTR8_MEHP_1$CellType <- c("HTR-8/SVneo")
+HTR8_MEHP_1$Group <- c("HTR-8/SVneo 1µM")
+HTR8_MEHP_1 <- HTR8_MEHP_1 %>%
+  dplyr::select(Pathway, Direction, NGenes, PValue, FDR, Concentration, CellType, Group)
+HTR8_MEHP_90<- read.csv( "/Volumes/paquette_a/slapehn/Phthalate_RNAseq_CombinedAnalysis/MEHP_HTR8_CPM/PathwayUpdates2026/HTR8_MEHP90uM_SigPathwayResults_110126.csv")
+HTR8_MEHP_90$CellType <- c("HTR-8/SVneo")
+HTR8_MEHP_90$Group <- c("HTR-8/SVneo 90µM")
+HTR8_MEHP_90 <- HTR8_MEHP_90 %>%
+  dplyr::select(Pathway, Direction, NGenes, PValue, FDR, Concentration, CellType, Group)
+HTR8_MEHP_180 <- read.csv("/Volumes/paquette_a/slapehn/Phthalate_RNAseq_CombinedAnalysis/MEHP_HTR8_CPM/PathwayUpdates2026/HTR8_MEHP180uM_SigPathwayResults_110126.csv")
+HTR8_MEHP_180$CellType <- c("HTR-8/SVneo")
+HTR8_MEHP_180$Group <- c("HTR-8/SVneo 180µM")
+HTR8_MEHP_180 <- HTR8_MEHP_180 %>%
+  dplyr::select(Pathway, Direction, NGenes, PValue, FDR, Concentration, CellType, Group)
+
+#Primary Trophoblast - Pathway Analysis Results
+PrimaryTrophoblast_MEHP_90 <- read.csv( "/Volumes/paquette_a/slapehn/PrimaryTrophoblast_Phthalate_RNAseq/PrimaryTrophoblast_MEHP_RNAseq_Final/UpdatedPathwayAnalysis/PrimaryTrophoblast_MEHP90uM_SigPathwayResults_110226.csv")
+PrimaryTrophoblast_MEHP_90$CellType <- c("Primary Trophoblast")
+PrimaryTrophoblast_MEHP_90$Group <- c("Primary Trophoblast 90µM")
+PrimaryTrophoblast_MEHP_90 <- PrimaryTrophoblast_MEHP_90 %>%
+  dplyr::select(Pathway, Direction, NGenes, PValue, FDR, Concentration, CellType, Group)
+PrimaryTrophoblast_MEHP_180<-read.csv("/Volumes/paquette_a/slapehn/PrimaryTrophoblast_Phthalate_RNAseq/PrimaryTrophoblast_MEHP_RNAseq_Final/UpdatedPathwayAnalysis/PrimaryTrophoblast_MEHP180uM_SigPathwayResults_110226.csv")
+PrimaryTrophoblast_MEHP_180$CellType <- c("Primary Trophoblast")
+PrimaryTrophoblast_MEHP_180$Group <- c("Primary Trophoblast 180µM")
+PrimaryTrophoblast_MEHP_180 <- PrimaryTrophoblast_MEHP_180 %>%
+  dplyr::select(Pathway, Direction, NGenes, PValue, FDR, Concentration, CellType, Group)
+```
+
+### Pull KEGG Pathway Category Information
+```{r}
+library(jsonlite)
+library(dplyr)
+library(tidyr)
+library(purrr)
+
+# 1. Fetch JSON hierarchy from KEGG REST API
+url <- "https://rest.kegg.jp/get/br:br08901/json"
+kegg_json <- fromJSON(url, simplifyVector = FALSE)
+
+# 2. Flatten the nested hierarchy (Category -> SubCategory -> Pathway)
+kegg_flat <- map_df(kegg_json$children, function(cat) {
+  cat_name <- cat$name
+  
+  map_df(cat$children, function(subcat) {
+    subcat_name <- subcat$name
+    
+    map_df(subcat$children, function(path) {
+      # Pathway entry strings look like: "03020  RNA polymerase"
+      parts <- strsplit(path$name, "  ")[[1]]
+      tibble(
+        Category = cat_name,
+        SubCategory = subcat_name,
+        Pathway_ID = paste0("map", trimws(parts[1])),
+        Pathway_Name = trimws(parts[2])
+      )
+    })
+  })
+})
+#Filter to just the pathway and main category
+kegg_categories <- kegg_flat %>%
+  dplyr::select(Pathway_Name, Category)
+
+#Remove - from the category names to match my pathways names
+kegg_categories_ready <- kegg_categories
+#Only remove - with spaces on each side. This prevents mid word dashes from removal.
+kegg_categories_ready$Pathway_Name <- gsub("\\s+-\\s+", " ", kegg_categories_ready$Pathway_Name)
+
+```
+
+### Combine Data
+```{r combine data}
+#Confirm colnames match
+identical(colnames(HTR8_MEHP_1), colnames(HTR8_MEHP_90))
+identical(colnames(HTR8_MEHP_90), colnames(HTR8_MEHP_180))
+identical(colnames(HTR8_MEHP_180), colnames(PrimaryTrophoblast_MEHP_180))
+identical(colnames(PrimaryTrophoblast_MEHP_180), colnames(PrimaryTrophoblast_MEHP_90))
+
+#Row bind - Making all pathways, and cell type specific sig results
+AllSigPathways <- rbind(HTR8_MEHP_1, HTR8_MEHP_90, HTR8_MEHP_180, PrimaryTrophoblast_MEHP_90, PrimaryTrophoblast_MEHP_180)
+HTR8_SigPathways <- rbind(HTR8_MEHP_1, HTR8_MEHP_90, HTR8_MEHP_180)
+PrimaryTrophoblast_SigPathways <- rbind(PrimaryTrophoblast_MEHP_90, PrimaryTrophoblast_MEHP_180)
+
+#Factorize Some Variables
+AllSigPathways$Direction <- factor(AllSigPathways$Direction)
+AllSigPathways$Concentration <- factor(AllSigPathways$Concentration, levels=c("MEHP 1µM", "MEHP 90µM", "MEHP 180µM"))
+AllSigPathways$CellType <- factor(AllSigPathways$CellType)
+AllSigPathways$Pathway <- factor(AllSigPathways$Pathway)
+AllSigPathways$Group <- factor(AllSigPathways$Group)
+
+HTR8_SigPathways$Direction <- factor(HTR8_SigPathways$Direction)
+HTR8_SigPathways$Concentration <- factor(HTR8_SigPathways$Concentration, levels=c("MEHP 1µM", "MEHP 90µM", "MEHP 180µM"))
+HTR8_SigPathways$CellType <- factor(HTR8_SigPathways$CellType)
+HTR8_SigPathways$Pathway <- factor(HTR8_SigPathways$Pathway)
+HTR8_SigPathways$Group <- factor(HTR8_SigPathways$Group)
+
+PrimaryTrophoblast_SigPathways$Direction <- factor(PrimaryTrophoblast_SigPathways$Direction)
+PrimaryTrophoblast_SigPathways$Concentration <- factor(PrimaryTrophoblast_SigPathways$Concentration, levels=c("MEHP 1µM", "MEHP 90µM", "MEHP 180µM"))
+PrimaryTrophoblast_SigPathways$CellType <- factor(PrimaryTrophoblast_SigPathways$CellType)
+PrimaryTrophoblast_SigPathways$Pathway <- factor(PrimaryTrophoblast_SigPathways$Pathway)
+PrimaryTrophoblast_SigPathways$Group <- factor(PrimaryTrophoblast_SigPathways$Group)
+
+#Summary
+summary(AllSigPathways$Pathway)
+summary(HTR8_SigPathways$Pathway)
+summary(PrimaryTrophoblast_SigPathways$Pathway)
+
+```
+
+### Clean Pathway Names
+Need to remove underscores so that the names look cleaner and will match up with the pathway categories
+```{r clean pathway names}
+AllSigPathways$Pathway <- gsub("_", " ", AllSigPathways$Pathway)
+HTR8_SigPathways$Pathway <- gsub("_", " ", HTR8_SigPathways$Pathway)
+PrimaryTrophoblast_SigPathways$Pathway <- gsub("_", " ", PrimaryTrophoblast_SigPathways$Pathway)
+```
+
+
+### Add KEGG Categories
+```{r KEGG Categories}
+AllSigPathways <- left_join(AllSigPathways, kegg_categories_ready, by=c("Pathway"="Pathway_Name"))
+HTR8_SigPathways <- left_join(HTR8_SigPathways, kegg_categories_ready, by=c("Pathway"="Pathway_Name"))
+PrimaryTrophoblast_SigPathways <- left_join(PrimaryTrophoblast_SigPathways, kegg_categories_ready, by=c("Pathway"="Pathway_Name"))
+```
+
+### Figure 3B Update - Horizontal
+For figure 3 I need a plot that includes all of the overlapping pathways for HTR8. I will include pathways in at least two concentrations.
+```{r Figure 3B}
+#Filter for only pathways significant for more than one concentration
+HTR8_SigPathways_2plus <- HTR8_SigPathways %>%
+  group_by(Pathway) %>%
+  filter(n_distinct(Concentration) >= 2) %>%
+  ungroup()
+
+#For shading, I want pathway shaded by Direction (color) and degree of significance (FDR- intensity). Creating a score here that makes FDR sign based on direction.
+HTR8_SigPathways_2plus <- HTR8_SigPathways_2plus %>%
+  mutate(
+    dir_sign = case_when(
+      Direction == "Up"   ~  1,
+      Direction == "Down" ~ -1,
+      TRUE                         ~  0
+    ),
+    Score = dir_sign * (-log10(FDR))
+  )
+
+# Pivot into a matrix where each pathway has FDR "Score" listed by group
+FDRDirection_Matrix_HTR8 <- HTR8_SigPathways_2plus%>%
+  select(Pathway, Group, Score) %>%
+  pivot_wider(
+    names_from = Group,
+    values_from = Score,
+    values_fill = NA  
+  ) %>%
+  tibble::column_to_rownames("Pathway") %>%
+  as.matrix()
+
+#Prepare Color Scale
+max_HTR8 <- quantile(abs(FDRDirection_Matrix_HTR8), 0.98, na.rm = TRUE)
+
+breaks_HTR8 <- seq(-max_HTR8, max_HTR8, length.out = 101)
+color_palette_HTR8 <- colorRampPalette(c("#0080A2", "white", "#EC7625"))(100)
+
+#Sort Input data by Category and Score
+pathway_order_HTR8 <- HTR8_SigPathways_2plus %>%
+  group_by(Category, Pathway) %>%
+  summarize(
+    # Signed mean places positive (Up) together and negative (Down) together
+    sort_metric = mean(Score, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  arrange(Category, desc(sort_metric)) %>%
+  pull(Pathway)
+FDRDirection_Matrix_HTR8 <- FDRDirection_Matrix_HTR8[pathway_order_HTR8, , drop = FALSE]
+pathway_Cat_HTR8 <- HTR8_SigPathways_2plus %>%
+  distinct(Pathway, Category) %>%
+  tibble::column_to_rownames("Pathway")
+
+col_annotation <- pathway_Cat_HTR8[pathway_order_HTR8, , drop = FALSE]
+
+#Plot
+pheatmap(
+  t(FDRDirection_Matrix_HTR8),
+  color = color_palette_HTR8,
+  breaks = breaks_HTR8,
+  na_col = "grey85",              # Missing/non-significant cells shaded gray
+  cluster_rows = FALSE,
+  cluster_cols = FALSE,
+  annotation_col = col_annotation,
+  border_color = "white", 
+ cellwidth = 10,
+  cellheight = 10, 
+ angle_col = "45",      # Common angles: "45", "90", "0", "315"
+  fontsize_col = 8
+)
+```
+
+### Figure 3B Update - Vertical
+Same as above, but vertical option
+```{r Figure 3B vertical version}
+
+
+#Plot
+pheatmap(
+  FDRDirection_Matrix_HTR8,
+  color = color_palette_HTR8,
+  breaks = breaks_HTR8,
+  na_col = "grey85",              # Missing/non-significant cells shaded gray
+  cluster_rows = FALSE,
+  cluster_cols = FALSE,
+  annotation_row = col_annotation,
+  border_color = "white", 
+ cellwidth = 10,
+  cellheight = 10, 
+ angle_col = "45",      # Common angles: "45", "90", "0", "315"
+  fontsize_col = 8
+)
+```
+
+
+### Figure 3A Bar Plot Replacement
+Here I am making an UpsetR plot to replace Figure 3A.
+```{r Figure 3 Upset Plot}
+# Make an indicator matrix for the HTR-8/SVneo data based on concentration and direction
+upset_input_split <- HTR8_SigPathways %>%
+  mutate(Group_Dir = paste(Concentration, Direction, sep = " ")) %>%
+  distinct(Pathway, Group_Dir) %>%
+  mutate(value = 1) %>%
+  pivot_wider(
+    names_from = Group_Dir,
+    values_from = value,
+    values_fill = 0
+  ) %>%
+  as.data.frame()
+
+# Define Set Names/Order
+sets_ordered <- c(
+  "MEHP 180µM Up", "MEHP 180µM Down",
+  "MEHP 90µM Up",  "MEHP 90µM Down",
+  "MEHP 1µM Up",   "MEHP 1µM Down"
+)
+
+# Subset only to sets that actually exist in the data to prevent index errors
+sets_to_plot <- intersect(sets_ordered, names(upset_input_split))
+
+#Prepare coloring for horizontal bars
+bar_colors <- ifelse(grepl("Up$", sets_to_plot),"#EC7625", "#0080A2")
+
+# Upset Plot
+upset(
+  upset_input_split,
+  sets = sets_to_plot,
+  keep.order = TRUE,                     # keeps predefined order
+  order.by = "freq",                     # Orders columns by size
+  mainbar.y.label = "Pathway Intersections",
+  sets.x.label = "Total Pathways per Group",
+  sets.bar.color = bar_colors,           # Colors the horizontal bars
+  matrix.color = "grey30",
+  main.bar.color = "grey20")
+```
+
+
+### Figure 4
+For Figure 4, I need a plot that includes all of the Primary Trophoblast Pathways
+```{r Primary Trophoblast Pathway Figure}
+#Filter for only pathways significant for more than one concentration
+PT_SigPathways_2plus <- PrimaryTrophoblast_SigPathways %>%
+  group_by(Pathway) %>%
+  filter(n_distinct(Concentration) >= 2) %>%
+  ungroup()
+
+PT_SigPathways_2plus$Category <- factor(PT_SigPathways_2plus$Category)
+
+#Sort Pathways by Category
+ordered_pathways <- PT_SigPathways_2plus %>%
+  distinct(Category, Pathway) %>%
+  arrange(Category, Pathway) %>%
+  pull(Pathway)
+
+PT_SigPathways_2plus <- PT_SigPathways_2plus %>%
+  mutate(Pathway = factor(Pathway, levels = rev(ordered_pathways)))
+
+#Dot Plot
+ggplot(PT_SigPathways_2plus, aes(x = Concentration, y = Pathway)) + 
+  geom_point(aes(color = Direction, size = -log10(FDR))) + 
+  scale_color_manual(values = c(
+    "Up" = "#EC7625",
+    "Down" = "#0080A2"
+  )) +
+  labs(
+    x = "MEHP Concentration",
+    y = NULL,
+    size = "-log10(FDR)",
+    color = "Direction"
+  ) +
+  theme_bw()
+```
+
+
+### Figure 5 Update
+Trying to make a heatmap. There are too many overlapping pathways to include all of them. Will restrict to just those sig for at least one concentration in each cell line.
+```{r plotting}
+#Filter for only pathways significant for at least two groups
+AllSigPathways_2plus <- AllSigPathways %>%
+  group_by(Pathway) %>%
+  filter(n_distinct(CellType) >= 2) %>%
+  ungroup()
+
+#Sort Pathways by Category
+ordered_pathways_Fig5 <- AllSigPathways_2plus %>%
+  distinct(Category, Pathway) %>%
+  arrange(Category, Pathway) %>%
+  pull(Pathway)
+
+AllSigPathways_2plus <- AllSigPathways_2plus %>%
+  mutate(Pathway = factor(Pathway, levels = rev(ordered_pathways_Fig5)))
+
+AllSigPathways_2plus$Group <- factor(AllSigPathways_2plus$Group, levels=c("HTR-8/SVneo 1µM", "HTR-8/SVneo 90µM", "HTR-8/SVneo 180µM", "Primary Trophoblast 90µM", "Primary Trophoblast 180µM"))
+
+#Dot Plot
+ggplot(AllSigPathways_2plus, aes(x = Group, y = Pathway)) + 
+  geom_point(aes(color = Direction, size = -log10(FDR))) + 
+  scale_color_manual(values = c(
+    "Up" = "#EC7625",
+    "Down" = "#0080A2"
+  )) +
+  labs(
+    x=NULL, 
+    y=NULL,
+    size = "-log10(FDR)",
+    color = "Direction"
+  ) +
+  theme_bw() + 
+   scale_x_discrete(labels = label_wrap(width = 15)) 
+```
+
+
+
